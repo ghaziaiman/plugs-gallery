@@ -146,6 +146,17 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .out { margin-top: 20px; padding-top: 20px; border-top: 1px dashed var(--line); }
 .out-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .out-row input { flex: 1 1 260px; margin: 0; font-family: var(--mono); font-size: 13px; }
+.gen-status { font-size: 14px; color: var(--muted); margin: 0 0 12px; line-height: 1.5; display: flex; align-items: center; gap: 8px; }
+.gen-status.ok { color: var(--accent); }
+.gen-status.err { color: #ff6b6b; }
+.gen-status.wait { color: #ffd166; }
+.dot-spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--line); border-top-color: currentColor; animation: spin .8s linear infinite; }
+.gh-box { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.gh-status { margin: 0; font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ok-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.gh-setup summary { cursor: pointer; font-size: 14px; color: var(--text); }
+.gh-setup[open] summary { margin-bottom: 14px; }
+.hint { font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0 0 14px; }
 .pin-card { max-width: 420px; }
 .pin-card #pinInput { font-family: var(--mono); font-size: 22px; letter-spacing: .3em; text-align: center; }
 .remember { display: flex !important; align-items: center; gap: 8px; cursor: pointer; }

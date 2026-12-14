@@ -40,6 +40,26 @@ Laman galeri ala PicSpot untuk GitHub Pages. Ia tukar folder Google Drive jadi g
 Gambar yang ditambah atau dibuang dalam folder Drive akan terus dikemas kini dalam galeri.
 Subfolder dipaparkan sebagai butang album.
 
+## 4. Preview link dengan tajuk album (WhatsApp/Telegram)
+
+Aplikasi chat tak jalankan JavaScript, jadi untuk preview yang betul, setiap galeri perlukan halaman kecilnya sendiri. Penjana boleh cipta halaman ni secara automatik dalam repo anda.
+
+**Sediakan token (sekali sahaja):**
+
+1. Buka GitHub → gambar profil → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Isi borang:
+   - **Expiration:** pilih tempoh, contohnya 1 tahun.
+   - **Repository access:** pilih *Only select repositories*, kemudian pilih `plugs-gallery`.
+   - **Permissions → Repository permissions → Contents:** pilih *Read and write*.
+3. Klik **Generate token**, kemudian salin token (`github_pat_…`).
+4. Di penjana (`…/?admin`), klik **"Aktifkan preview link"**, tampal token, kemudian klik **Simpan & uji**.
+
+Token disimpan dalam browser peranti tu sahaja, bukan dalam repo.
+
+**Selepas aktif:** setiap kali anda jana link, penjana akan cipta `g/<nama-galeri>/index.html` dalam repo, dengan tajuk, bilangan gambar dan gambar pertama sebagai cover. Link jadi `…/plugs-gallery/g/wedding-ghazi-atifah/`. Tunggu status **✓ Sedia dihantar** (lebih kurang 1 minit) sebelum hantar link kepada klien.
+
+Kalau tajuk sama dijana semula untuk folder yang sama, halaman lama akan dikemas kini, tiada pendua. Untuk padam galeri, padam folder `g/<nama>` dalam repo.
+
 ## Tetapan (`config.js`)
 
 | Tetapan | Fungsi |

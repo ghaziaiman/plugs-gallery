@@ -17,9 +17,14 @@
   const app = $('#app');
   const params = new URLSearchParams(location.search);
 
+  // Halaman preview (g/<slug>/) menetapkan PLUGS_GALLERY & PLUGS_ROOT
+  const OVERRIDE = window.PLUGS_GALLERY || {};
+  const ROOT_URL = new URL(window.PLUGS_ROOT || './', location.href);
+  ROOT_URL.search = ''; ROOT_URL.hash = '';
+
   const state = {
-    folderId: params.get('f'),
-    title: params.get('t'),
+    folderId: params.get('f') || OVERRIDE.f || null,
+    title: params.get('f') ? params.get('t') : (OVERRIDE.t || params.get('t')),
     up: params.get('up'),
     galleryTitle: '',
     images: [],
@@ -53,7 +58,7 @@
   const slug = s => (s || 'galeri').normalize('NFKD').replace(/[^\w\s-]/g, '')
     .trim().replace(/\s+/g, '-').toLowerCase().slice(0, 60) || 'galeri';
 
-  const baseUrl = () => location.origin + location.pathname;
+  const baseUrl = () => ROOT_URL.href;
 
   function galleryUrl(id, title, up) {
     const p = new URLSearchParams({ f: id });
@@ -298,6 +303,158 @@
     });
   }
 
+  // ---------- GitHub auto-publish (halaman preview link) ----------
+  const GH_KEY = 'plugs_gh';
+  const gh = {
+    get() { try { return JSON.parse(localStorage.getItem(GH_KEY)) || {}; } catch { return {}; } },
+    set(v) { try { localStorage.setItem(GH_KEY, JSON.stringify(v)); } catch {} },
+    clear() { try { localStorage.removeItem(GH_KEY); } catch {} }
+  };
+
+  function guessRepo() {
+    if (CFG.githubRepo) return CFG.githubRepo;
+    const h = location.hostname;
+    if (!h.endsWith('.github.io')) return '';
+    const owner = h.split('.')[0];
+    const seg = ROOT_URL.pathname.split('/').filter(Boolean)[0];
+    return seg ? `${owner}/${seg}` : `${owner}/${h}`;
+  }
+
+  async function ghApi(path, opts = {}) {
+    const { token } = gh.get();
+    const r = await fetch('https://api.github.com' + path, {
+      ...opts,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + token,
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(opts.headers || {})
+      }
+    });
+    if (r.status === 404) return null;
+    if (!r.ok) {
+      let msg = 'GitHub HTTP ' + r.status;
+      try { msg = (await r.json()).message || msg; } catch {}
+      throw new Error(msg);
+    }
+    return r.json();
+  }
+
+  const b64 = str => {
+    const bytes = new TextEncoder().encode(str);
+    let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b));
+    return btoa(bin);
+  };
+
+  async function buildPreviewHtml({ f, t, count, cover }) {
+    const r = await fetch(baseUrl() + 'index.html', { cache: 'no-store' });
+    if (!r.ok) throw new Error('Gagal baca index.html');
+    let html = await r.text();
+    const desc = `${count} gambar · ${CFG.brand}`;
+    const data = JSON.stringify({ f, t }).replace(/</g, '\\u003c');
+    const head = [
+      '<base href="../../">',
+      `<meta property="og:type" content="website">`,
+      `<meta property="og:site_name" content="${esc(CFG.brand)}">`,
+      `<meta property="og:title" content="${esc(t)}">`,
+      `<meta property="og:description" content="${esc(desc)}">`,
+      cover ? `<meta property="og:image" content="${esc(cover)}">` : '',
+      `<meta name="twitter:card" content="${cover ? 'summary_large_image' : 'summary'}">`,
+      `<meta name="twitter:title" content="${esc(t)}">`,
+      cover ? `<meta name="twitter:image" content="${esc(cover)}">` : '',
+      `<script>window.PLUGS_ROOT='../../';window.PLUGS_GALLERY=${data};</script>`
+    ].filter(Boolean).join('\n  ');
+    html = html
+      .replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(t)} — ${esc(CFG.brand)}</title>`)
+      .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(desc)}">`)
+      .replace(/<meta charset="utf-8">/i, m => m + '\n  ' + head);
+    return html;
+  }
+
+  async function publishPreview(info) {
+    const repo = gh.get().repo;
+    const meta = await ghApi(`/repos/${repo}`);
+    if (!meta) throw new Error(`Repo ${repo} tidak dijumpai / token tiada akses`);
+    const branch = meta.default_branch;
+    const html = await buildPreviewHtml(info);
+    const base = slug(info.t);
+
+    for (let n = 1; n < 50; n++) {
+      const s = n === 1 ? base : `${base}-${n}`;
+      const path = `g/${s}/index.html`;
+      const existing = await ghApi(`/repos/${repo}/contents/${path}?ref=${branch}`);
+      let sha;
+      if (existing) {
+        const old = decodeURIComponent(escape(atob((existing.content || '').replace(/\n/g, ''))));
+        if (!old.includes(`"f":"${info.f}"`)) continue; // nama sama, folder lain → cuba slug lain
+        sha = existing.sha;
+      }
+      await ghApi(`/repos/${repo}/contents/${path}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          message: `Galeri: ${info.t}`,
+          content: b64(html),
+          branch, ...(sha ? { sha } : {})
+        })
+      });
+      return baseUrl() + `g/${s}/`;
+    }
+    throw new Error('Terlalu banyak galeri dengan nama sama');
+  }
+
+  async function waitLive(url, onTick) {
+    const start = Date.now();
+    while (Date.now() - start < 5 * 60 * 1000) {
+      try {
+        const r = await fetch(url + '?_=' + Date.now(), { cache: 'no-store' });
+        if (r.ok) return true;
+      } catch {}
+      onTick(Math.round((Date.now() - start) / 1000));
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    return false;
+  }
+
+  function renderGhSetup() {
+    const box = $('#ghBox');
+    const cfg = gh.get();
+    if (cfg.token && cfg.repo) {
+      box.innerHTML = `
+        <p class="gh-status"><span class="ok-dot"></span>Preview link aktif · <span class="mono">${esc(cfg.repo)}</span>
+        · <a href="#" id="ghReset" class="lock-link">Tukar</a></p>`;
+      $('#ghReset').addEventListener('click', e => { e.preventDefault(); gh.clear(); renderGhSetup(); });
+      return;
+    }
+    box.innerHTML = `
+      <details class="gh-setup">
+        <summary>Aktifkan preview link (tajuk + gambar cover di WhatsApp/Telegram)</summary>
+        <p class="hint">Masukkan GitHub token sekali sahaja. Token disimpan dalam browser peranti ini sahaja. Cara dapatkan token: lihat README.md.</p>
+        <label>Repo GitHub
+          <input id="ghRepo" placeholder="username/plugs-gallery" value="${esc(cfg.repo || guessRepo())}">
+        </label>
+        <label>GitHub token (fine-grained, Contents: Read and write)
+          <input id="ghToken" type="password" placeholder="github_pat_…">
+        </label>
+        <button type="button" id="ghSave" class="btn">Simpan & uji</button>
+      </details>`;
+    $('#ghSave').addEventListener('click', async () => {
+      const repo = $('#ghRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+      const token = $('#ghToken').value.trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return toast('Isi repo dan token');
+      gh.set({ repo, token });
+      try {
+        const m = await ghApi(`/repos/${repo}`);
+        if (!m) throw new Error('Repo tidak dijumpai');
+        if (m.permissions && !m.permissions.push) throw new Error('Token tiada akses tulis');
+        toast('Preview link diaktifkan');
+        renderGhSetup();
+      } catch (e) {
+        gh.clear();
+        toast('Gagal: ' + e.message, 5000);
+      }
+    });
+  }
+
   function renderLanding() {
     document.title = `${CFG.brand} — Galeri`;
     if (!CFG.showGenerator) return renderPublic();
@@ -314,14 +471,16 @@
           <label>Tajuk galeri (pilihan — jika kosong, guna nama folder)
             <input id="gTitle" placeholder="Contoh: Majlis Konvokesyen 2026">
           </label>
-          <button class="btn primary" type="submit">${ICON.link}<span>Jana link galeri</span></button>
+          <button id="gBtn" class="btn primary" type="submit">${ICON.link}<span>Jana link galeri</span></button>
           <div id="gOut" class="out" hidden>
+            <p id="gStatus" class="gen-status"></p>
             <div class="out-row">
               <input id="gUrl" readonly>
               <button type="button" id="gCopy" class="btn">Salin</button>
               <a id="gOpen" class="btn ghost" target="_blank" rel="noopener">Buka</a>
             </div>
           </div>
+          <div id="ghBox" class="gh-box"></div>
         </form>
         <ol class="steps">
           <li>Dalam Google Drive, klik kanan folder → <b>Share</b> → <b>Anyone with the link · Viewer</b>.</li>
@@ -330,16 +489,58 @@
         </ol>
       </section>`;
 
-    $('#gen').addEventListener('submit', e => {
+    renderGhSetup();
+
+    $('#gen').addEventListener('submit', async e => {
       e.preventDefault();
       const id = parseFolderId($('#gLink').value);
       if (!id) return toast('Link folder tidak sah');
-      const url = galleryUrl(id, $('#gTitle').value.trim());
-      $('#gUrl').value = url;
-      $('#gOpen').href = url;
+      const btn = $('#gBtn'), status = $('#gStatus');
+      const setStatus = (html, cls = '') => { status.className = 'gen-status ' + cls; status.innerHTML = html; };
+      const show = url => { $('#gUrl').value = url; $('#gOpen').href = url; $('#gOut').hidden = false; };
+
+      btn.disabled = true;
       $('#gOut').hidden = false;
+      $('#gUrl').value = '';
+      setStatus('<span class="dot-spin"></span>Membaca folder…');
+
+      try {
+        let title = $('#gTitle').value.trim();
+        const [meta, kids] = await Promise.all([
+          api('/' + id, { fields: 'id,name', supportsAllDrives: true }),
+          listChildren(id)
+        ]);
+        title = title || meta.name;
+        const imgs = kids.filter(f => (f.mimeType || '').startsWith('image/'));
+        const fallback = galleryUrl(id, title);
+
+        const cfg = gh.get();
+        if (!cfg.token || !cfg.repo) {
+          show(fallback);
+          setStatus(`Link sedia (${imgs.length} gambar). Preview di WhatsApp/Telegram akan tunjuk tajuk umum — aktifkan "preview link" di bawah untuk tajuk album.`);
+          return;
+        }
+
+        setStatus('<span class="dot-spin"></span>Menerbitkan halaman preview ke GitHub…');
+        const url = await publishPreview({
+          f: id, t: title, count: imgs.length,
+          cover: imgs[0] ? `https://lh3.googleusercontent.com/d/${imgs[0].id}=w1200` : ''
+        });
+        show(url);
+        setStatus('<span class="dot-spin"></span>Menunggu GitHub Pages siap (biasanya ~1 minit). Jangan hantar link dulu…', 'wait');
+        const live = await waitLive(url, s =>
+          setStatus(`<span class="dot-spin"></span>Menunggu GitHub Pages siap… ${s}s. Jangan hantar link dulu.`, 'wait'));
+        if (live) setStatus(`✓ Sedia dihantar — ${imgs.length} gambar, preview: “${esc(title)}”`, 'ok');
+        else setStatus('Masih belum siap selepas 5 minit. Semak tab Actions di GitHub, kemudian cuba buka link ini.', 'err');
+      } catch (err) {
+        const msg = err.status === 404 ? 'Folder tidak dijumpai atau belum dikongsi awam.' : esc(err.message);
+        setStatus('Gagal: ' + msg, 'err');
+        if (err.status !== 404 && err.status !== 403) show(galleryUrl(id, $('#gTitle').value.trim()));
+      } finally {
+        btn.disabled = false;
+      }
     });
-    $('#gCopy').addEventListener('click', () => copyText($('#gUrl').value));
+    $('#gCopy').addEventListener('click', () => $('#gUrl').value && copyText($('#gUrl').value));
     $('#lockBtn').addEventListener('click', e => {
       e.preventDefault();
       store.clear();
