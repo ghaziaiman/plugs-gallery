@@ -4,7 +4,7 @@
 // ============================================================
 window.PLUGS_CONFIG = {
   // Google API key (Drive API diaktifkan, disekat kepada domain github.io anda)
-  apiKey: 'PASTE_API_KEY_ANDA_DI_SINI',
+  apiKey: 'AIzaSyDXMrMCMK1Zcse8WuE8_UCuxe11e1xT2dE',
 
   // Nama jenama (dipaparkan di tab browser & footer)
   brand: 'Plugs.jpeg',
